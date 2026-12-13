@@ -24,7 +24,7 @@
 
 | | |
 | --- | --- |
-| Latest release | [v0.2.1](https://github.com/Ravboni/race-weekend/releases/tag/v0.2.1) |
+| Latest release | [v0.3.0](https://github.com/Ravboni/race-weekend/releases/tag/v0.3.0) |
 | Compatibility | See tested TV and webOS versions below |
 | Install package | `.ipk` from GitHub Releases |
 | TV setup | Rooted or Developer Mode |
@@ -40,7 +40,7 @@
 
 The app's former fixed 540p bitrate ceiling has been removed. New playback starts in adaptive **Auto** with no app-imposed 540p cap; manual quality choices are available per stream and are not saved for the next stream. The E9's higher-quality playback was confirmed on this rooted test setup after earlier tests at 540p. This does not remove decoder or firmware limitations on every webOS 4.5 TV: the maximum quality can still vary by model, firmware, stream, and network.
 
-These results describe specific devices and test builds, not every TV running the same webOS version. Release v0.2.1 adds Ultra HD playback choices on qualifying 4K TVs, including adaptive Ultra HD Auto, and includes the rooted-TV Live TV handling described below.
+These results describe specific devices and test builds, not every TV running the same webOS version. Release v0.3.0 adds picture-in-picture on webOS 6 and later and the CBCS HD playback fix for rooted TVs, and makes start-up and saved sign-in more reliable. Ultra HD playback choices and the rooted-TV Live TV handling described below arrived in v0.2.1.
 
 ## Install on your TV
 
@@ -97,7 +97,7 @@ The app requests streams allowed by the signed-in account and uses webOS playbac
 - **Subtitles:** New streams start with subtitles Off. F1 subtitle tracks remain selectable, and fragmented TTML rendering was confirmed in the C2 test build.
 - **HD playback fix (rooted TVs):** **TV playback support** checks for the known CBCS defect in the TV's Widevine decryptor that blocks protected 720p/1080p playback, and offers a verified fix. It patches a copy of the TV's own library and mounts it over the original (which is kept, with a backup); it persists across reboots until disabled on the same screen. Only firmware listed in [`root-cbcs/KNOWN_FIRMWARES.md`](root-cbcs/KNOWN_FIRMWARES.md) is supported (currently the OLED C9 on 05.50.00). It does not fix 4K playback. See [repair behavior](root-cbcs/README.md).
 - **Picture-in-picture:** webOS 6 and later only, using the TV's native dual playback without root, and only for DRM-free feeds. webOS 5 and earlier keep single-feed playback. The window's quality choices respect the detected model. See [Picture-in-picture](docs/PICTURE-IN-PICTURE.md).
-- Release v0.2.1 adds Ultra HD options and webOS 4 Live TV handling; the playback defaults and subtitle updates were introduced in v0.2.0.
+- Release v0.3.0 adds picture-in-picture (webOS 6+), the HD playback fix for rooted TVs, feed switching that keeps the replay position, and fixes for slow service start-up and saved sign-in. Ultra HD options and webOS 4 Live TV handling arrived in v0.2.1; the playback defaults and subtitle updates in v0.2.0.
 - Changes to F1's services may temporarily break sign-in, catalogue browsing, or playback.
 
 ## Build from source
