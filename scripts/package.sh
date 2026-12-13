@@ -17,6 +17,7 @@ cp "${ROOT_DIR}/appinfo.json" \
    "${ROOT_DIR}/auth.js" \
    "${ROOT_DIR}/compat.js" \
    "${ROOT_DIR}/bridge.js" \
+   "${ROOT_DIR}/pip-platform.js" \
    "${ROOT_DIR}/legacy-webos.css" \
    "${ROOT_DIR}/styles.css" \
    "${ROOT_DIR}/icon.png" \
@@ -25,10 +26,7 @@ cp "${ROOT_DIR}/appinfo.json" \
 
 # Stage the bundled JS service (the F1 catalog bridge). It ships inside the same
 # IPK, installs unprivileged with the app, and is started on demand by bridge.js.
-cp "${ROOT_DIR}/service/services.json" \
-   "${ROOT_DIR}/service/package.json" \
-   "${ROOT_DIR}/service/service.js" \
-   "${SERVICE_STAGE_DIR}/"
+cp -R "${ROOT_DIR}/service/." "${SERVICE_STAGE_DIR}/"
 # The brand artwork is used by this README; the TV launcher consumes the two
 # correctly-sized root icons above. Only the font assets ship at runtime.
 mkdir -p "${STAGE_DIR}/assets"
@@ -43,8 +41,8 @@ node "${ROOT_DIR}/scripts/transpile.js" "${STAGE_DIR}"
 
 ares-package --no-minify -o "${DIST_DIR}" "${STAGE_DIR}" "${SERVICE_STAGE_DIR}"
 
-PACKAGE_ID="$(node -p "require('${ROOT_DIR}/appinfo.json').id")"
-PACKAGE_VERSION="$(node -p "require('${ROOT_DIR}/appinfo.json').version")"
+PACKAGE_ID="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).id" "${ROOT_DIR}/appinfo.json")"
+PACKAGE_VERSION="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).version" "${ROOT_DIR}/appinfo.json")"
 PACKAGE_PATH="${DIST_DIR}/${PACKAGE_ID}_${PACKAGE_VERSION}_all.ipk"
 if [[ ! -f "${PACKAGE_PATH}" ]]; then
   echo "Expected package was not created: ${PACKAGE_PATH}" >&2
