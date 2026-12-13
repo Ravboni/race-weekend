@@ -126,16 +126,33 @@
     });
   }
 
+  async function sessionStage(stage, operation) {
+    try { return await operation(); }
+    catch (error) { error.sessionStage = stage; throw error; }
+  }
+
+  function invalidSession(message) {
+    const error = new Error(message);
+    error.invalidSession = true;
+    return error;
+  }
+
   async function verifySubscriptionToken(token) {
-    if (typeof token !== "string" || token.length > 32000) throw new Error("F1 TV did not provide a valid account session.");
+    if (typeof token !== "string" || token.length > 32000) throw invalidSession("F1 TV did not provide a valid account session.");
     const parts = token.split(".");
-    if (parts.length !== 3) throw new Error("F1 TV did not provide a valid account session.");
-    const header = decodeJsonPart(parts[0]);
-    const claims = decodeJsonPart(parts[1]);
-    const now = Date.now() / 1000;
-    if (header.alg !== "RS256" || !header.kid || !Number.isFinite(claims.exp) || claims.exp <= now || (claims.nbf && claims.nbf > now)) {
-      throw new Error("The F1 TV account session has expired or is invalid.");
+    if (parts.length !== 3) throw invalidSession("F1 TV did not provide a valid account session.");
+    let header, claims;
+    try {
+      header = decodeJsonPart(parts[0]);
+      claims = decodeJsonPart(parts[1]);
+    } catch (_error) {
+      throw invalidSession("F1 TV did not provide a valid account session.");
     }
+    const now = Date.now() / 1000;
+    if (header.alg !== "RS256" || !header.kid || !Number.isFinite(claims.exp) || claims.exp <= now) {
+      throw invalidSession("The F1 TV account session has expired or is invalid.");
+    }
+    if (claims.nbf && claims.nbf > now) throw new Error("The F1 TV account session is not valid yet. Try again shortly.");
     const jwksResponse = await fetch("https://api.formula1.com/static/jwks.json", { credentials: "omit", redirect: "error" });
     if (!jwksResponse.ok) throw new Error("Could not verify the F1 TV account session.");
     const jwks = await jwksResponse.json();
@@ -144,7 +161,7 @@
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
     const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
     if (!await crypto.subtle.verify({ name: "RSASSA-PKCS1-v1_5" }, key, decodeBase64Url(parts[2]), signed)) {
-      throw new Error("Could not verify the F1 TV account session.");
+      throw invalidSession("Could not verify the F1 TV account session.");
     }
     return claims;
   }
@@ -156,23 +173,28 @@
       this.location = null;
       this.expires = 0;
       this.pending = null;
+      this.restoreError = null;
+      this.restoring = null;
+      this.generation = 0;
     }
 
     get signedIn() { return Boolean(this.token) && this.expires > Date.now() / 1000; }
 
-    async validate(token, persist) {
-      const claims = await verifySubscriptionToken(token);
-      const entitlementData = await requestJson(`${F1_ORIGIN}/2.0/R/ENG/WEB_DASH/ALL/USER/ENTITLEMENT`, {
+    async validate(token, persist, generation = this.generation) {
+      const claims = await sessionStage("verification", () => verifySubscriptionToken(token));
+      const entitlementData = await sessionStage("entitlement", () => requestJson(`${F1_ORIGIN}/2.0/R/ENG/WEB_DASH/ALL/USER/ENTITLEMENT`, {
         headers: { ascendontoken: token, accept: "application/json" },
-      });
+      }));
       const entitlement = entitlementData.resultObj?.entitlementToken;
       if (!entitlement) throw new Error("F1 TV did not provide subscription access for this account.");
-      const locationData = await requestJson(`${F1_ORIGIN}/1.0/R/ENG/WEB_DASH/ALL/USER/LOCATION`, {
+      const locationData = await sessionStage("location", () => requestJson(`${F1_ORIGIN}/1.0/R/ENG/WEB_DASH/ALL/USER/LOCATION`, {
         headers: { ascendontoken: token, entitlementtoken: entitlement, accept: "application/json" },
-      });
+      }));
       const location = locationData.resultObj?.userLocation?.[0];
       if (!location) throw new Error("F1 TV did not provide an account region.");
+      if (generation !== this.generation) throw new Error("F1 TV sign-in was cancelled.");
       if (persist) await saveToken(token);
+      if (generation !== this.generation) throw new Error("F1 TV sign-in was cancelled.");
       this.token = token;
       this.entitlement = entitlement;
       this.location = location;
@@ -180,13 +202,42 @@
     }
 
     async restore() {
-      try {
-        const token = await loadToken();
-        if (token) await this.validate(token, false);
-      } catch (_error) {
-        await clearToken();
+      if (this.restoring) return this.restoring;
+      const pending = this.restoreSavedSession(this.generation);
+      this.restoring = pending;
+      try { return await pending; }
+      finally { if (this.restoring === pending) this.restoring = null; }
+    }
+
+    async restoreSavedSession(generation) {
+      this.restoreError = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (generation !== this.generation) return false;
+        try {
+          const token = await loadToken();
+          if (generation !== this.generation) return false;
+          if (!token) return false;
+          await this.validate(token, false, generation);
+          this.restoreError = null;
+          return this.signedIn;
+        } catch (error) {
+          if (generation !== this.generation) return false;
+          // Only a rejected/invalid credential warrants removing the saved session.
+          // Network, server, JWKS and storage failures must not turn into logout.
+          if (error.invalidSession || error.status === 401) {
+            this.token = "";
+            this.entitlement = "";
+            this.location = null;
+            this.expires = 0;
+            await clearToken();
+            return false;
+          }
+          this.restoreError = new Error("F1 TV is temporarily unavailable. Your saved sign-in was kept. Select your account to retry.");
+          console.warn("F1 TV session restore unavailable", { stage: error.sessionStage || "storage", status: Number(error.status) || 0, attempt: attempt + 1 });
+          if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1500));
+        }
       }
-      return this.signedIn;
+      return false;
     }
 
     async beginPairing() {
@@ -250,6 +301,8 @@
     }
 
     async signOut() {
+      this.generation += 1;
+      this.restoreError = null;
       this.cancelPairing();
       await clearToken();
       this.token = "";
