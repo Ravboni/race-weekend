@@ -2040,7 +2040,7 @@ function scheduleAutomaticUpdateCheck() {
 function setAccountLabel() {
   const signedIn = Boolean(state.session?.signedIn);
   const button = document.getElementById("account-button");
-  const label = signedIn ? "Log out of F1 TV" : "Sign in to F1 TV";
+  const label = signedIn ? "Log out of F1 TV" : state.session && state.session.restoreError ? "Retry F1 TV sign-in" : "Sign in to F1 TV";
   button.setAttribute("aria-label", label);
   button.title = label;
   button.dataset.signedIn = String(signedIn);
@@ -2105,6 +2105,14 @@ function closeSignIn({ fromHistory = false, navigate = true } = {}) {
 }
 
 async function beginSignIn() {
+  // Retry the saved account before offering a new pairing after a transient failure.
+  if (state.session && (state.session.restoring || state.session.restoreError)) {
+    showToast("Checking your saved F1 TV sign-in…");
+    const restored = await state.session.restore();
+    setAccountLabel();
+    if (restored) { showToast("F1 TV sign-in restored."); return; }
+    if (state.session.restoreError) { showToast(state.session.restoreError.message); return; }
+  }
   const dialog = document.getElementById("sign-in-dialog");
   const status = document.getElementById("pairing-status");
   const code = document.getElementById("pairing-code");
@@ -2753,7 +2761,14 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("retry-button").addEventListener("click", loadHome);
   document.addEventListener("keydown", onRemoteKey);
   state.session = new window.F1Session();
-  state.session.restore().then(setAccountLabel).catch(() => setAccountLabel());
+  const restoreAccount = () => state.session.restore().then(() => {
+    setAccountLabel();
+    if (state.session.restoreError) showToast(state.session.restoreError.message);
+  }).catch(() => setAccountLabel());
+  restoreAccount();
+  window.addEventListener("online", () => {
+    if (state.session.restoreError && !state.session.pending) restoreAccount();
+  });
   loadHome();
   scheduleAutomaticUpdateCheck();
 });
