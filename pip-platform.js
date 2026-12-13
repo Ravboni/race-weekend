@@ -6,6 +6,9 @@
 }(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
   var SERVICE = 'luna://com.ravboni.raceweekend.service/';
+  var HOMEBREW = 'luna://org.webosbrew.hbchannel.service/';
+  var CBCS_CONTROL = '/media/developer/apps/usr/palm/applications/com.ravboni.raceweekend/root-cbcs/control.sh';
+  var CBCS_ACTIONS = ['status', 'apply', 'disable'];
 
   function resolve(input) {
     input = input || {};
@@ -61,6 +64,23 @@
         } catch (_) { finish(new Error('TV service unavailable.')); }
       });
     }
+    function rootStatus() {
+      // A missing/denied Homebrew service does not prove a TV is unrooted.
+      return call(HOMEBREW + 'exec', {command: 'id -u'}, 4000).then(function (message) {
+        var uid = String(message.stdoutString || '').trim();
+        return uid === '0' ? 'available' : /^\d+$/.test(uid) ? 'unavailable' : 'unknown';
+      }, function () { return 'unknown'; });
+    }
+    // Fixed commands only: the action is checked against a list, never a path or free text.
+    function cbcsCommand(action) {
+      if (CBCS_ACTIONS.indexOf(action) < 0) return Promise.reject(new Error('Invalid HD fix action.'));
+      return call(HOMEBREW + 'exec', {command: 'sh ' + CBCS_CONTROL + ' ' + action}, 25000).then(function (response) {
+        var result;
+        try { result = JSON.parse(String(response.stdoutString || '').trim()); } catch (_) {}
+        if (!result || result.protocol !== 1) throw new Error('HD fix status is unavailable.');
+        return result;
+      });
+    }
     function deviceInfo() {
       return call('luna://com.webos.service.tv.systemproperty/getSystemInfo', {
         keys: ['modelName', 'firmwareVersion', 'sdkVersion', 'boardType']
@@ -94,7 +114,7 @@
       pending.slice().forEach(function (bridge) { try { bridge.cancel(); } catch (_) {} });
     }
     function releaseAll() { return call(SERVICE + 'pipReleaseAll', {}).catch(function () {}); }
-    return {deviceInfo: deviceInfo,
+    return {deviceInfo: deviceInfo, rootStatus: rootStatus, cbcsCommand: cbcsCommand,
       prepare: prepare, release: release, releaseAll: releaseAll, dispose: dispose};
   }
   return {resolve: resolve, subHeight: subHeight, createClient: createClient};

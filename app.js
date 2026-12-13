@@ -81,6 +81,9 @@ const state = {
   tvCapabilities: null,
   pipClient: null,
   pipProbe: null,
+  hdFix: null,
+  hdFixProbe: null,
+  cbcsApplying: false,
   mainManifest: null,
   carDigits: "",
   carDigitTimer: null,
@@ -2330,6 +2333,7 @@ function openTvSupport() {
   renderTvSupport();
   document.getElementById("tv-support-close").focus();
   refreshPipCapabilities(true);
+  refreshHdFixStatus();
 }
 
 function closeTvSupport({ fromHistory = false } = {}) {
@@ -2342,6 +2346,76 @@ function closeTvSupport({ fromHistory = false } = {}) {
   const target = state.tvSupportReturnFocus;
   state.tvSupportReturnFocus = null;
   if (target && !target.closest("[hidden]") && target.getClientRects().length) target.focus();
+}
+
+// HD playback fix (rooted TVs). Root and the fix are only checked when the
+// viewer opens TV playback support; nothing runs as root at app start.
+function refreshHdFixStatus() {
+  if (state.hdFixProbe) return state.hdFixProbe;
+  if (!state.pipClient) state.pipClient = window.RaceWeekendPip.createClient(window);
+  state.hdFixProbe = state.pipClient.rootStatus().then(async (root) => {
+    const cbcs = root === "available" ? await state.pipClient.cbcsCommand("status").catch(() => null) : null;
+    state.hdFix = { root, cbcs, checked: true };
+  }, () => { state.hdFix = { root: "unknown", cbcs: null, checked: true }; })
+    .then(() => { state.hdFixProbe = null; renderTvSupport(); });
+  return state.hdFixProbe;
+}
+
+function renderCbcsSupport(host) {
+  const hd = state.hdFix;
+  host.append(element("h3", "", "HD playback fix"));
+  if (!hd?.checked) {
+    host.append(element("p", "player-options-note", "Checking this TV for the HD playback fix…"));
+    return;
+  }
+  const rootLabel = { available: "available", unavailable: "unavailable", unknown: "not confirmed" }[hd.root];
+  host.append(element("p", "player-options-note", `Root access: ${rootLabel}`));
+  const fix = hd.cbcs;
+  const detail = !fix ? "The HD fix could not be checked. It needs root access through Homebrew Channel."
+    : fix.active ? "The HD playback fix is active on this TV."
+    : fix.needed && fix.supported ? "This TV has the known Widevine CBCS defect that can block protected 720p/1080p playback. A verified fix is available."
+    : "This TV does not need the HD playback fix, or no verified fix exists for its firmware.";
+  host.append(element("p", "player-options-note", detail));
+  if (fix?.needed && fix.canApply === true && !fix.active && hd.root === "available") {
+    host.append(element("p", "player-options-note", "Patches a copy of this TV's own Widevine library and mounts it over the original, which stays untouched with a backup. It stays enabled after a reboot until you disable it here. Restart Race Weekend afterwards. It does not fix 4K playback."));
+    const apply = playerOption(state.cbcsApplying ? "Applying HD fix…" : "Apply HD playback fix", false, applyCbcsFix, state.cbcsApplying || Boolean(state.pip));
+    apply.dataset.action = "apply-hd-fix";
+    host.append(apply);
+  }
+  // Only this repair's own overlay can be removed; legacy and foreign ones are kept.
+  if (fix?.active && fix.canDisable === true && hd.root === "available") {
+    host.append(element("p", "player-options-note", "Disabling restores the original library and turns off the boot hook. Restart Race Weekend afterwards."));
+    const disable = playerOption(state.cbcsApplying ? "Disabling HD fix…" : "Disable HD fix", false, disableCbcsFix, state.cbcsApplying || Boolean(state.pip));
+    disable.dataset.action = "disable-hd-fix";
+    host.append(disable);
+  }
+}
+
+async function runCbcsCommand(action, check, success, failure) {
+  const fix = state.hdFix?.cbcs;
+  if (state.cbcsApplying || state.pip || !fix || !check(fix) || state.hdFix.root !== "available") return;
+  state.cbcsApplying = true;
+  renderTvSupport();
+  try {
+    const result = await state.pipClient.cbcsCommand(action);
+    state.hdFix.cbcs = result;
+    const message = success(result);
+    if (!message) throw new Error(failure);
+    showToast(message);
+  } catch (error) { showToast(error.message); }
+  finally { state.cbcsApplying = false; renderTvSupport(); }
+}
+
+function applyCbcsFix() {
+  return runCbcsCommand("apply", (fix) => fix.needed && fix.canApply === true && !fix.active,
+    (result) => result.active && (result.restartRequired ? "HD fix applied. Close and reopen Race Weekend before playing." : "HD playback fix is active."),
+    "The HD fix could not be applied to this TV.");
+}
+
+function disableCbcsFix() {
+  return runCbcsCommand("disable", (fix) => fix.active && fix.canDisable === true,
+    (result) => !result.active && "HD fix disabled. Close and reopen Race Weekend before playing.",
+    "The HD fix could not be disabled on this TV.");
 }
 
 function pipQuality() {
@@ -2367,7 +2441,8 @@ function renderPipAvailability(host) {
   } else {
     host.append(element("p", "player-options-note", tv.pip.reason));
   }
-  const refresh = playerOption("Check TV support again", false, () => refreshPipCapabilities(true), Boolean(state.pipProbe) || Boolean(state.pip));
+  renderCbcsSupport(host);
+  const refresh = playerOption("Check TV support again", false, () => { refreshPipCapabilities(true); refreshHdFixStatus(); }, Boolean(state.pipProbe) || Boolean(state.hdFixProbe) || Boolean(state.pip));
   refresh.dataset.action = "check-pip";
   host.append(refresh);
 }
