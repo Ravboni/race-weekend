@@ -27,6 +27,9 @@ cp "${ROOT_DIR}/appinfo.json" \
 # Stage the bundled JS service (the F1 catalog bridge). It ships inside the same
 # IPK, installs unprivileged with the app, and is started on demand by bridge.js.
 cp -R "${ROOT_DIR}/service/." "${SERVICE_STAGE_DIR}/"
+# CBCS HD fix: the adapter, the hash-pinned upstream script and its MIT license.
+mkdir -p "${STAGE_DIR}/root-cbcs"
+cp "${ROOT_DIR}/root-cbcs/control.sh" "${ROOT_DIR}/root-cbcs/cbcs-hd-fix.sh" "${ROOT_DIR}/root-cbcs/LICENSE" "${STAGE_DIR}/root-cbcs/"
 # The brand artwork is used by this README; the TV launcher consumes the two
 # correctly-sized root icons above. Only the font assets ship at runtime.
 mkdir -p "${STAGE_DIR}/assets"

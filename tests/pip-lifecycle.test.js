@@ -87,3 +87,28 @@ test('webOS 6 plays the original manifest when the local PiP listener is unavail
   await a.run('startPlayback(state.selectedItem,{resumeAt:123})');
   assert.deepEqual(played,['https://f1prodlive.akamaized.net/original.mpd']);assert.ok(a.state.pip);
 });
+
+test('checking PiP capabilities runs nothing as root',async()=>{
+  const a=app(),calls=[];
+  a.run('webosRelease=async function(){return "6.5.3";}; webosDeviceInfo=function(){return {};}; renderTvSupport=function(){};');
+  a.window.PalmSystem={};
+  Object.assign(a.state,{pipClient:{deviceInfo:async()=>({modelName:'43UP7500PSF'}),rootStatus:async()=>{calls.push('root');return 'available';},cbcsCommand:async()=>{calls.push('cbcs');return {};}}});
+  await a.run('refreshPipCapabilities(true)');
+  assert.deepEqual(calls,[]);
+});
+
+test('the HD fix applies only on request, with root, and never while PiP is open',async()=>{
+  const a=app(),calls=[];
+  a.run('renderTvSupport=function(){}; showToast=function(){};');
+  const client={cbcsCommand:async action=>{calls.push(action);return {protocol:1,active:true,restartRequired:true};}};
+  const fix={needed:true,supported:true,canApply:true,active:false};
+  Object.assign(a.state,{pipClient:client,pip:{},hdFix:{root:'available',cbcs:{...fix}}});
+  await a.run('applyCbcsFix()');assert.deepEqual(calls,[]);
+  Object.assign(a.state,{pip:null,hdFix:{root:'unknown',cbcs:{...fix}}});
+  await a.run('applyCbcsFix()');assert.deepEqual(calls,[]);
+  Object.assign(a.state,{hdFix:{root:'available',cbcs:{...fix,canApply:false}}});
+  await a.run('applyCbcsFix()');assert.deepEqual(calls,[]);
+  Object.assign(a.state,{hdFix:{root:'available',cbcs:{...fix}}});
+  await a.run('applyCbcsFix()');assert.deepEqual(calls,['apply']);
+  assert.equal(a.state.hdFix.cbcs.active,true);assert.equal(a.state.cbcsApplying,false);
+});

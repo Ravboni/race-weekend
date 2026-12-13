@@ -25,9 +25,27 @@ test('browser desktop and conflicting legacy release cannot use native PiP', () 
   assert.equal(platform.resolve(tv({isWebOS: false, userAgent: 'Chrome/140.0'})).pip.available, false);
   assert.equal(platform.resolve(tv({release: '4.10.2', userAgent: 'Chrome/79.0'})).pip.available, false);
 });
-test('the platform client exposes no root commands', () => {
+test('the platform client offers only the fixed HD fix commands as root', async () => {
+  const calls = [];
+  class Bridge {
+    call(uri, params) {
+      calls.push({uri, params: JSON.parse(params)});
+      setTimeout(() => this.onservicecallback(JSON.stringify({returnValue: true, stdoutString: '{"protocol":1,"active":false}'})), 0);
+    }
+    cancel() {}
+  }
+  const client = platform.createClient({PalmServiceBridge: Bridge, setTimeout, clearTimeout});
+  assert.equal(client.rootCommand, undefined);
+  await assert.rejects(client.cbcsCommand('status; reboot'), /Invalid HD fix action/);
+  await assert.rejects(client.cbcsCommand('enable'), /Invalid HD fix action/);
+  assert.equal(calls.length, 0);
+  await client.cbcsCommand('status');
+  assert.equal(calls[0].uri, 'luna://org.webosbrew.hbchannel.service/exec');
+  assert.equal(calls[0].params.command, 'sh /media/developer/apps/usr/palm/applications/com.ravboni.raceweekend/root-cbcs/control.sh status');
+});
+test('root status reports unknown when Homebrew does not answer', async () => {
   const client = platform.createClient({setTimeout, clearTimeout});
-  for (const name of ['rootCommand', 'rootStatus', 'cbcsCommand']) assert.equal(client[name], undefined);
+  assert.equal(await client.rootStatus(), 'unknown');
 });
 test('quality choice never exceeds the current TV profile', () => {
   const cap = platform.resolve(tv({device: {modelName: 'OLED65C1'}}));
